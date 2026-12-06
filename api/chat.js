@@ -1,5 +1,10 @@
 export const config = { runtime: "edge" };
 
+// 兼容 OpenAI 格式的接口：Groq、OpenRouter、Cerebras、Mistral 等都能用，
+// 只需要在 Vercel 里改环境变量，不用改代码。
+const BASE_URL = process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1";
+const MODEL = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
+
 const PERSONAS = {
   general: "你是一个友好、简洁、准确的 AI 助手。请使用用户所用的语言回答。",
   write: "你是一位写作助手，擅长润色、改写、总结和起草文字。先给出成品，再用一两句话说明修改思路。请使用用户所用的语言。",
@@ -12,7 +17,7 @@ const json = (obj, status) =>
 
 export default async function handler(req) {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-  if (!process.env.ANTHROPIC_API_KEY) return json({ error: "missing_api_key" }, 500);
+  if (!process.env.LLM_API_KEY) return json({ error: "missing_api_key" }, 500);
 
   let body;
   try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
@@ -29,23 +34,24 @@ export default async function handler(req) {
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length || messages[messages.length - 1].role !== "user") return json({ error: "bad_messages" }, 400);
 
-  const upstream = await fetch("https://api.anthropic.com/v1/messages", {
+  const upstream = await fetch(`${BASE_URL.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-api-key": process.env.ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
+      authorization: `Bearer ${process.env.LLM_API_KEY}`,
     },
     body: JSON.stringify({
-      model: process.env.MODEL || "claude-sonnet-5-5",
+      model: MODEL,
+      messages: [{ role: "system", content: system }, ...messages],
       max_tokens: 2000,
-      system,
-      messages,
       stream: true,
     }),
   });
 
-  if (!upstream.ok) return json({ error: "upstream_error", status: upstream.status }, 502);
+  if (!upstream.ok) {
+    // 429 表示免费额度暂时用完，原样告诉前端
+    return json({ error: "upstream_error", status: upstream.status }, upstream.status === 429 ? 429 : 502);
+  }
 
   return new Response(upstream.body, {
     headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
