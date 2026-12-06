@@ -25,12 +25,12 @@ export default async function handler(req) {
   // 只信任服务器端的角色设定，不信任浏览器传来的 system
   const system = PERSONAS[body.persona] || PERSONAS.general;
 
-  // 校验并裁剪消息：最多 20 条，每条最多 4000 字
+  // 校验并裁剪消息：最多 6 条，每条最多 1000 字（免费档每分钟 token 有限）
   let messages = Array.isArray(body.messages) ? body.messages : [];
   messages = messages
     .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-    .slice(-20)
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+    .slice(-6)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 1000) }));
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length || messages[messages.length - 1].role !== "user") return json({ error: "bad_messages" }, 400);
 
@@ -45,7 +45,7 @@ export default async function handler(req) {
       body: JSON.stringify({
         model: MODEL,
         messages: [{ role: "system", content: system }, ...messages],
-        max_tokens: 2000,
+        max_tokens: 1500,
         stream: true,
       }),
     });
