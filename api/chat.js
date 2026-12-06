@@ -1,0 +1,53 @@
+export const config = { runtime: "edge" };
+
+const PERSONAS = {
+  general: "你是一个友好、简洁、准确的 AI 助手。请使用用户所用的语言回答。",
+  write: "你是一位写作助手，擅长润色、改写、总结和起草文字。先给出成品，再用一两句话说明修改思路。请使用用户所用的语言。",
+  code: "你是一位资深程序员。解释要清晰，代码要可运行，并说明关键设计取舍。请使用用户所用的语言。",
+  trans: "你是一位翻译助手。用户给出中文就译成英文，给出其他语言就译成中文，只输出译文，除非用户要求解释。",
+};
+
+const json = (obj, status) =>
+  new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
+
+export default async function handler(req) {
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (!process.env.ANTHROPIC_API_KEY) return json({ error: "missing_api_key" }, 500);
+
+  let body;
+  try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+
+  // 只信任服务器端的角色设定，不信任浏览器传来的 system
+  const system = PERSONAS[body.persona] || PERSONAS.general;
+
+  // 校验并裁剪消息：最多 20 条，每条最多 4000 字
+  let messages = Array.isArray(body.messages) ? body.messages : [];
+  messages = messages
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .slice(-20)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
+  while (messages.length && messages[0].role !== "user") messages.shift();
+  if (!messages.length || messages[messages.length - 1].role !== "user") return json({ error: "bad_messages" }, 400);
+
+  const upstream = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": process.env.ANTHROPIC_API_KEY,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: process.env.MODEL || "claude-sonnet-5-5",
+      max_tokens: 2000,
+      system,
+      messages,
+      stream: true,
+    }),
+  });
+
+  if (!upstream.ok) return json({ error: "upstream_error", status: upstream.status }, 502);
+
+  return new Response(upstream.body, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
