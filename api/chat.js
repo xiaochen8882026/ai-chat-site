@@ -34,26 +34,40 @@ export default async function handler(req) {
   while (messages.length && messages[0].role !== "user") messages.shift();
   if (!messages.length || messages[messages.length - 1].role !== "user") return json({ error: "bad_messages" }, 400);
 
-  const upstream = await fetch(`${BASE_URL.replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${process.env.LLM_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [{ role: "system", content: system }, ...messages],
-      max_tokens: 2000,
-      stream: true,
-    }),
-  });
+  let upstream;
+  try {
+    upstream = await fetch(`${BASE_URL.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${process.env.LLM_API_KEY.trim()}`,
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: "system", content: system }, ...messages],
+        max_tokens: 2000,
+        stream: true,
+      }),
+    });
+  } catch (e) {
+    return sayInChat(`[调试] 连接模型服务失败：${String(e).slice(0, 200)}`);
+  }
 
   if (!upstream.ok) {
-    // 429 表示免费额度暂时用完，原样告诉前端
-    return json({ error: "upstream_error", status: upstream.status }, upstream.status === 429 ? 429 : 502);
+    // 把模型服务返回的真实错误直接显示在聊天框里，方便排查
+    const detail = (await upstream.text()).slice(0, 300);
+    return sayInChat(`[调试] 模型服务返回 ${upstream.status}：${detail}`);
   }
 
   return new Response(upstream.body, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+
+// 把一段文字伪装成模型回复，让前端直接显示
+function sayInChat(text) {
+  const chunk = `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`;
+  return new Response(chunk, {
     headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
   });
 }
